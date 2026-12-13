@@ -964,6 +964,141 @@ impl SolrClient {
             query_stages,
         })
     }
+
+    /// Streams all matching documents for `base_params` to `path` (JSON array or CSV)
+    /// using sequential pagination (`start` + `rows`) and an optional polite delay between pages.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn export_paginated<F>(
+        &self,
+        core: &str,
+        base_params: &QueryParams,
+        path: &str,
+        as_csv: bool,
+        batch_size: u32,
+        delay_ms: u64,
+        cancel: tokio_util::sync::CancellationToken,
+        mut on_progress: F,
+    ) -> Result<usize>
+    where
+        F: FnMut(usize, u64),
+    {
+        use std::io::{BufWriter, Write};
+
+        let file = std::fs::File::create(path)
+            .with_context(|| format!("Failed to create export file '{}'", path))?;
+        let mut writer = BufWriter::new(file);
+
+        let batch = batch_size.clamp(1, 5000);
+        let mut params = base_params.clone();
+        params.rows = batch;
+        params.start = 0;
+        // Disable expensive extras not needed for bulk export
+        params.facet = false;
+        params.highlight = false;
+        params.debug = false;
+
+        let mut total_exported = 0usize;
+        let mut csv_headers: Option<Vec<String>> = None;
+
+        if !as_csv {
+            writer.write_all(b"[\n")?;
+        }
+
+        loop {
+            if cancel.is_cancelled() {
+                return Err(anyhow!("Export cancelled"));
+            }
+
+            let page = tokio::select! {
+                _ = cancel.cancelled() => return Err(anyhow!("Export cancelled")),
+                res = self.query_select(core, &params) => res?,
+            };
+
+            let fetched = page.docs.len();
+            if fetched == 0 {
+                break;
+            }
+
+            if as_csv {
+                let headers = csv_headers.get_or_insert_with(|| {
+                    let mut cols: Vec<String> = Vec::new();
+                    if !params.fl.trim().is_empty() {
+                        for f in params.fl.split(',') {
+                            let t = f.trim();
+                            if !t.is_empty() && t != "*" && !cols.contains(&t.to_string()) {
+                                cols.push(t.to_string());
+                            }
+                        }
+                    }
+                    if cols.is_empty() {
+                        for doc in &page.docs {
+                            if let Some(obj) = doc.as_object() {
+                                for k in obj.keys() {
+                                    if !cols.contains(k) {
+                                        cols.push(k.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let _ = writeln!(writer, "{}", cols.join(","));
+                    cols
+                });
+
+                for doc in &page.docs {
+                    let row: Vec<String> = headers
+                        .iter()
+                        .map(|h| {
+                            let raw = match doc.get(h) {
+                                None | Some(Value::Null) => String::new(),
+                                Some(Value::String(s)) => s.clone(),
+                                Some(other) => other.to_string(),
+                            };
+                            if raw.contains(',') || raw.contains('"') || raw.contains('\n') {
+                                format!("\"{}\"", raw.replace('"', "\"\""))
+                            } else {
+                                raw
+                            }
+                        })
+                        .collect();
+                    writeln!(writer, "{}", row.join(","))?;
+                }
+            } else {
+                for doc in &page.docs {
+                    if total_exported > 0 {
+                        writer.write_all(b",\n")?;
+                    }
+                    let serialized = serde_json::to_string_pretty(doc)?;
+                    writer.write_all(serialized.as_bytes())?;
+                    total_exported += 1;
+                }
+            }
+
+            if as_csv {
+                total_exported += fetched;
+            }
+
+            on_progress(total_exported, page.num_found);
+
+            params.start = params.start.saturating_add(fetched as u32);
+            if (params.start as u64) >= page.num_found || (fetched as u32) < batch {
+                break;
+            }
+
+            if delay_ms > 0 {
+                tokio::select! {
+                    _ = cancel.cancelled() => return Err(anyhow!("Export cancelled")),
+                    _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
+                }
+            }
+        }
+
+        if !as_csv {
+            writer.write_all(b"\n]\n")?;
+        }
+        writer.flush()?;
+        Ok(total_exported)
+    }
 }
 
 fn build_select_params(params: &QueryParams) -> Vec<(String, String)> {

@@ -286,3 +286,89 @@ async fn test_analysis_and_cluster_status_and_readonly_guard() {
         .unwrap_err();
     assert!(reload_err.to_string().contains("read-only"));
 }
+
+#[tokio::test]
+async fn test_paginated_full_dataset_export_json_and_csv() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/solr/products/select"))
+        .and(query_param("start", "0"))
+        .and(query_param("rows", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "responseHeader": { "QTime": 2 },
+            "response": {
+                "numFound": 3,
+                "start": 0,
+                "docs": [
+                    { "id": "1", "name": "Item 1" },
+                    { "id": "2", "name": "Item 2" }
+                ]
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/solr/products/select"))
+        .and(query_param("start", "2"))
+        .and(query_param("rows", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "responseHeader": { "QTime": 2 },
+            "response": {
+                "numFound": 3,
+                "start": 2,
+                "docs": [
+                    { "id": "3", "name": "Item 3" }
+                ]
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let client = SolrClient::new(profile_for_server(&server)).unwrap();
+    let params = QueryParams::default();
+    let cancel = tokio_util::sync::CancellationToken::new();
+
+    let json_path = std::env::temp_dir().join("lazysolr_paginated_test.json");
+    let mut progress_calls = Vec::new();
+    let count = client
+        .export_paginated(
+            "products",
+            &params,
+            json_path.to_str().unwrap(),
+            false,
+            2,
+            0,
+            cancel.clone(),
+            |exp, tot| progress_calls.push((exp, tot)),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(count, 3);
+    assert_eq!(progress_calls, vec![(2, 3), (3, 3)]);
+    let raw_json = std::fs::read_to_string(&json_path).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap();
+    assert_eq!(parsed.as_array().unwrap().len(), 3);
+    let _ = std::fs::remove_file(&json_path);
+
+    let csv_path = std::env::temp_dir().join("lazysolr_paginated_test.csv");
+    let csv_count = client
+        .export_paginated(
+            "products",
+            &params,
+            csv_path.to_str().unwrap(),
+            true,
+            2,
+            0,
+            cancel,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(csv_count, 3);
+    let raw_csv = std::fs::read_to_string(&csv_path).unwrap();
+    assert_eq!(raw_csv.lines().count(), 4); // header + 3 rows
+    let _ = std::fs::remove_file(&csv_path);
+}

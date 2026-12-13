@@ -52,12 +52,14 @@ pub struct App {
     pub analysis: AnalysisState,
 
     pub toast: Option<Toast>,
+    pub exporting: Option<(usize, u64)>,
     pub tick_count: usize,
     pub should_quit: bool,
 
     pub action_tx: mpsc::UnboundedSender<Action>,
     query_cancel: Option<CancellationToken>,
     core_cancel: Option<CancellationToken>,
+    export_cancel: Option<CancellationToken>,
 }
 
 impl App {
@@ -145,11 +147,13 @@ impl App {
             cloud: CloudState::default(),
             analysis: AnalysisState::default(),
             toast: None,
+            exporting: None,
             tick_count: 0,
             should_quit: false,
             action_tx,
             query_cancel: None,
             core_cancel: None,
+            export_cancel: None,
         })
     }
 
@@ -177,6 +181,7 @@ impl App {
             || self.overview.loading
             || self.cloud.loading
             || self.analysis.loading
+            || self.exporting.is_some()
     }
 
     pub fn spinner_char(&self) -> &'static str {
@@ -714,6 +719,19 @@ impl App {
             Action::AnalysisError(err) => {
                 self.analysis.loading = false;
                 self.analysis.error = Some(err);
+            }
+            Action::ExportProgress { exported, total } => {
+                self.exporting = Some((exported, total));
+            }
+            Action::ExportFinished { path, exported } => {
+                self.exporting = None;
+                self.export_cancel = None;
+                self.set_toast(format!("{} {} ({} docs)", self.t().msg_exported, path, exported), false);
+            }
+            Action::ExportError(err) => {
+                self.exporting = None;
+                self.export_cancel = None;
+                self.set_toast(format!("{}: {}", self.t().msg_write_err, err), true);
             }
         }
     }
@@ -1534,6 +1552,10 @@ impl App {
             ModalState::ExportResults {
                 mut path,
                 mut as_csv,
+                mut full_dataset,
+                mut batch_size,
+                mut delay_ms,
+                mut focused_field,
             } => match key.code {
                 KeyCode::Esc => {}
                 KeyCode::Tab => {
@@ -1544,14 +1566,94 @@ impl App {
                     } else if !as_csv && current.ends_with(".csv") {
                         path.set(current.replace(".csv", ".json"));
                     }
-                    self.modal = ModalState::ExportResults { path, as_csv };
+                    self.modal = ModalState::ExportResults {
+                        path,
+                        as_csv,
+                        full_dataset,
+                        batch_size,
+                        delay_ms,
+                        focused_field,
+                    };
+                }
+                KeyCode::Char(' ') if focused_field != 0 => {
+                    full_dataset = !full_dataset;
+                    self.modal = ModalState::ExportResults {
+                        path,
+                        as_csv,
+                        full_dataset,
+                        batch_size,
+                        delay_ms,
+                        focused_field,
+                    };
+                }
+                KeyCode::Down => {
+                    let max_fields = if full_dataset { 3 } else { 1 };
+                    focused_field = (focused_field + 1) % max_fields;
+                    self.modal = ModalState::ExportResults {
+                        path,
+                        as_csv,
+                        full_dataset,
+                        batch_size,
+                        delay_ms,
+                        focused_field,
+                    };
+                }
+                KeyCode::Up => {
+                    let max_fields = if full_dataset { 3 } else { 1 };
+                    focused_field = (focused_field + max_fields - 1) % max_fields;
+                    self.modal = ModalState::ExportResults {
+                        path,
+                        as_csv,
+                        full_dataset,
+                        batch_size,
+                        delay_ms,
+                        focused_field,
+                    };
                 }
                 KeyCode::Enter => {
-                    self.export_current_results(&path.value, as_csv);
+                    if full_dataset {
+                        let batch = batch_size.value.trim().parse::<u32>().unwrap_or(500).clamp(1, 5000);
+                        let delay = delay_ms.value.trim().parse::<u64>().unwrap_or(50);
+                        self.start_full_export(path.value, as_csv, batch, delay);
+                    } else {
+                        self.export_current_results(&path.value, as_csv);
+                    }
                 }
                 _ => {
-                    path.handle_key(key);
-                    self.modal = ModalState::ExportResults { path, as_csv };
+                    // Toggle full_dataset with Ctrl+Space or when on path? No, let's also allow Ctrl+A or BackTab?
+                    // Wait: Space is valid in filenames? Rarely, but let's allow `F2` or `Space` when not on path,
+                    // OR `Ctrl+D` anywhere in export modal to toggle full_dataset!
+                    if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('d') {
+                        full_dataset = !full_dataset;
+                        if !full_dataset {
+                            focused_field = 0;
+                        }
+                    } else {
+                        match focused_field {
+                            0 => {
+                                if key.code == KeyCode::Char(' ') && key.modifiers == KeyModifiers::NONE {
+                                    full_dataset = !full_dataset;
+                                } else {
+                                    path.handle_key(key);
+                                }
+                            }
+                            1 => {
+                                batch_size.handle_key(key);
+                            }
+                            2 => {
+                                delay_ms.handle_key(key);
+                            }
+                            _ => {}
+                        }
+                    }
+                    self.modal = ModalState::ExportResults {
+                        path,
+                        as_csv,
+                        full_dataset,
+                        batch_size,
+                        delay_ms,
+                        focused_field,
+                    };
                 }
             },
             ModalState::ProfileEditor(mut form) => {
@@ -1690,7 +1792,63 @@ impl App {
         self.modal = ModalState::ExportResults {
             path: TextInput::new(format!("{}_results.json", core)),
             as_csv: false,
+            full_dataset: false,
+            batch_size: TextInput::new("500"),
+            delay_ms: TextInput::new("50"),
+            focused_field: 0,
         };
+    }
+
+    fn start_full_export(&mut self, path: String, as_csv: bool, batch_size: u32, delay_ms: u64) {
+        let (Some(client), Some(core)) = (self.client.clone(), self.active_core.clone()) else {
+            self.set_toast(self.t().msg_no_export_data, true);
+            return;
+        };
+        if let Some(tok) = self.export_cancel.take() {
+            tok.cancel();
+        }
+        let cancel = CancellationToken::new();
+        self.export_cancel = Some(cancel.clone());
+
+        let total_hint = self
+            .query
+            .result
+            .as_ref()
+            .map(|r| r.num_found)
+            .unwrap_or(0);
+        self.exporting = Some((0, total_hint));
+
+        let params = self.query.to_params();
+        let tx = self.action_tx.clone();
+        let path_clone = path.clone();
+        tokio::spawn(async move {
+            let res = client
+                .export_paginated(
+                    &core,
+                    &params,
+                    &path_clone,
+                    as_csv,
+                    batch_size,
+                    delay_ms,
+                    cancel,
+                    |exported, total| {
+                        let _ = tx.send(Action::ExportProgress { exported, total });
+                    },
+                )
+                .await;
+
+            match res {
+                Ok(exported) => {
+                    let _ = tx.send(Action::ExportFinished {
+                        path: path_clone,
+                        exported,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(Action::ExportError(e.to_string()));
+                }
+            }
+        });
     }
 
     fn export_current_results(&mut self, path: &str, as_csv: bool) {

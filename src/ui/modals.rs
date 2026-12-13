@@ -41,9 +41,24 @@ pub fn render_modal(frame: &mut Frame, area: Rect, app: &App) {
         ModalState::DocViewer { title, doc, scroll } => {
             render_doc_modal(frame, area, app, title, doc, *scroll)
         }
-        ModalState::ExportResults { path, as_csv } => {
-            render_export_modal(frame, area, app, path, *as_csv)
-        }
+        ModalState::ExportResults {
+            path,
+            as_csv,
+            full_dataset,
+            batch_size,
+            delay_ms,
+            focused_field,
+        } => render_export_modal(
+            frame,
+            area,
+            app,
+            path,
+            *as_csv,
+            *full_dataset,
+            batch_size,
+            delay_ms,
+            *focused_field,
+        ),
     }
 }
 
@@ -335,20 +350,37 @@ fn render_doc_modal(
     frame.render_widget(p, popup);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_export_modal(
     frame: &mut Frame,
     area: Rect,
     app: &App,
     path: &crate::ui::components::TextInput,
     as_csv: bool,
+    full_dataset: bool,
+    batch_size: &crate::ui::components::TextInput,
+    delay_ms: &crate::ui::components::TextInput,
+    focused_field: usize,
 ) {
-    let popup = centered_rect(58, 28, area);
+    let popup = centered_rect(66, 38, area);
     frame.render_widget(Clear, popup);
     let theme = &app.theme;
     let t = app.t();
 
     let format_str = if as_csv { "CSV" } else { "JSON" };
-    let lines = vec![
+    let total_docs = app
+        .query
+        .result
+        .as_ref()
+        .map(|r| r.num_found)
+        .unwrap_or(0);
+    let scope_str = if full_dataset {
+        format!("{} ({} docs)", t.export_scope_full, total_docs)
+    } else {
+        t.export_scope_page.to_string()
+    };
+
+    let mut lines = vec![
         Line::from(vec![
             Span::styled(t.export_format, Style::default().fg(theme.muted)),
             Span::styled(
@@ -358,18 +390,81 @@ fn render_export_modal(
                     .add_modifier(Modifier::BOLD),
             ),
         ]),
+        Line::from(vec![
+            Span::styled(t.export_scope, Style::default().fg(theme.muted)),
+            Span::styled(
+                scope_str,
+                Style::default()
+                    .fg(if full_dataset {
+                        theme.warning
+                    } else {
+                        theme.success
+                    })
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]),
         Line::from(""),
         Line::from({
-            let mut s = vec![Span::styled(t.export_file, Style::default().fg(theme.muted))];
-            s.extend(path.render_line(true, "output.json", theme.fg, theme.muted).spans);
+            let prefix = if focused_field == 0 { "▸" } else { " " };
+            let mut s = vec![Span::styled(
+                format!("{}{}", prefix, t.export_file.trim_start()),
+                Style::default().fg(if focused_field == 0 {
+                    theme.accent
+                } else {
+                    theme.muted
+                }),
+            )];
+            s.extend(
+                path.render_line(focused_field == 0, "output.json", theme.fg, theme.muted)
+                    .spans,
+            );
             s
         }),
-        Line::from(""),
-        Line::from(Span::styled(
-            t.export_keys,
-            Style::default().fg(theme.muted),
-        )),
     ];
+
+    if full_dataset {
+        lines.push(Line::from({
+            let prefix = if focused_field == 1 { "▸" } else { " " };
+            let mut s = vec![Span::styled(
+                format!("{}{}", prefix, t.export_batch.trim_start()),
+                Style::default().fg(if focused_field == 1 {
+                    theme.accent
+                } else {
+                    theme.muted
+                }),
+            )];
+            s.extend(
+                batch_size
+                    .render_line(focused_field == 1, "500", theme.fg, theme.muted)
+                    .spans,
+            );
+            s
+        }));
+        lines.push(Line::from({
+            let prefix = if focused_field == 2 { "▸" } else { " " };
+            let mut s = vec![Span::styled(
+                format!("{}{}", prefix, t.export_delay.trim_start()),
+                Style::default().fg(if focused_field == 2 {
+                    theme.accent
+                } else {
+                    theme.muted
+                }),
+            )];
+            s.extend(
+                delay_ms
+                    .render_line(focused_field == 2, "50", theme.fg, theme.muted)
+                    .spans,
+            );
+            s
+        }));
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        t.export_keys,
+        Style::default().fg(theme.muted),
+    )));
+
     let block = Block::default()
         .title(t.export_title)
         .borders(Borders::ALL)

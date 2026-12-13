@@ -229,5 +229,9 @@ pub enum ModalState {
     ExportResults {
         path: TextInput,
         as_csv: bool,
+        full_dataset: bool,
+        batch_size: TextInput,
+        delay_ms: TextInput,
+        focused_field: usize,
     },
 }

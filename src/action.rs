@@ -64,4 +64,15 @@ pub enum Action {
     // Analysis
     AnalysisLoaded(AnalysisResult),
     AnalysisError(String),
+
+    // Paginated Export
+    ExportProgress {
+        exported: usize,
+        total: u64,
+    },
+    ExportFinished {
+        path: String,
+        exported: usize,
+    },
+    ExportError(String),
 }

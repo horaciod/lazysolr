@@ -234,7 +234,9 @@ pub fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
         };
         Line::from(Span::styled(format!(" {} ", toast.message), style))
     } else {
-        let busy = if app.is_busy() {
+        let busy = if let Some((exported, total)) = app.exporting {
+            format!(" {} Export: {}/{} │ ", app.spinner_char(), exported, total)
+        } else if app.is_busy() {
             format!(" {} {} │ ", app.spinner_char(), app.t().loading_footer)
         } else {
             " ".to_string()
