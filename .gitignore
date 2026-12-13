@@ -1,0 +1,28 @@
+# Rust / Cargo build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Note: Cargo.lock is intentionally tracked for reproducible binary builds.
+
+# Local lazysolr config, history & exported query results (avoid leaking credentials/data)
+config.toml
+lazysolr.toml
+.lazysolr-history.json
+*_results.json
+*_results.csv
+.env
+.env.*
+
+# Logs & temporary files
+*.log
+*.tmp
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

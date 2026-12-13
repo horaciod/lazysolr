@@ -1,0 +1,87 @@
+# lazysolr
+
+[English](README.md) | 🌐 **Español** | [Português](README.pt.md)
+
+Interfaz de terminal (TUI) rápida y reactiva para **Apache Solr** (Standalone y SolrCloud), escrita en **Rust** con `ratatui` + `tokio` + `reqwest`.
+
+![lazysolr demo](assets/demo.jpg)
+
+## Características
+
+- **Multi-motor Solr**: gestioná múltiples clusters/instancias (URL, protocolo, host, puerto, base path, Basic Auth, Bearer Token, variables de entorno para contraseñas, TLS custom o `insecure_tls`, modo `read_only` y badges visuales `PROD` / `STG` / `DEV`).
+- **Interfaz multi-idioma**: alterná entre **Español (`spa`)**, **Inglés (`eng`)** y **Portugués (`por`)** al instante con `Ctrl+L`, vía `--lang` o en `config.toml`.
+- **`[1] Query` (`/select`)**: parámetros `q`, múltiples `fq` (separados por `;;`), `fl`, `sort`, `rows`, `defType`, `facet`, `hl`, `debugQuery` y parámetros extra; vistas intercambiables (**Tabla**, **JSON con resaltado**, **Facets**, **Debug/Highlight**), paginación, historial persistente con favoritos (`Ctrl+R`), copiar documento JSON (`y`), copiar comando `curl` (`c`) y exportar a JSON/CSV (`e`).
+- **`[2] Schema`**: explorador de `Fields`, `Dynamic Fields`, `Field Types` (con pipeline de Analyzers) y `Copy Fields`, filtro instantáneo (`/`), carga de **Top Terms** vía Luke API (`t`) y salto directo a Query (`s`).
+- **`[3] Config / Files`**: navegador de archivos del core (`/admin/file`: `solrconfig.xml`, `managed-schema`, `synonyms.txt`, etc.) con búsqueda interna (`/`) y vista de **Config API** (`/config`).
+- **`[4] Overview`**: métricas de JVM Heap, nodo, estadísticas del core, hit-ratios de caches (MBeans), visor de **Logs** filtrable por nivel y acciones administrativas (`Ping`, `Reload`, `Commit`, `Optimize`) con confirmación y bloqueo en perfiles `read_only`.
+- **`[5] Cloud`**: topología SolrCloud (`Collection → Shard → Replica`, estado y líder) + navegador del árbol de **ZooKeeper**.
+- **`[6] Analysis`**: simulador `/analysis/field` por `fieldname` o `fieldtype` comparando etapas de indexación y consulta con resaltado de coincidencias.
+
+## Instalación y Compilación
+
+```bash
+cargo build --release
+# El binario optimizado queda en:
+./target/release/lazysolr
+```
+
+## Uso rápido
+
+```bash
+# Abrir usando el perfil por defecto en ~/.config/lazysolr/config.toml
+lazysolr
+
+# Abrir un perfil específico
+lazysolr -p prod-eu
+
+# Conexión ad-hoc por URL (soporta usuario/password embebidos)
+lazysolr --url http://user:pass@localhost:8983/solr --core techproducts
+
+# Elegir idioma (spa, eng, por) y forzar modo solo-lectura
+lazysolr -p prod-eu --lang spa --read-only
+```
+
+## Configuración (`~/.config/lazysolr/config.toml`)
+
+```toml
+default_profile = "local"
+theme = "dark" # dark | catppuccin | light
+lang = "spa"   # spa | eng | por
+
+[[profiles]]
+name = "local"
+env = "dev"
+scheme = "http"
+host = "localhost"
+port = 8983
+base_path = "/solr"
+timeout_ms = 5000
+read_only = false
+
+[[profiles]]
+name = "prod-eu"
+env = "prod"
+url = "https://solr.miempresa.com:8983/solr"
+auth_type = "basic"
+username = "solr_ro"
+password_env = "SOLR_PROD_PASSWORD"
+default_core = "products"
+timeout_ms = 15000
+read_only = true
+```
+
+También podés crear, editar y probar conexiones en vivo desde la TUI presionando **`Ctrl+P`** (o `a` / `e` en el panel de Motores).
+
+## Atajos de Teclado Principales
+
+| Atajo | Acción |
+| :--- | :--- |
+| `1`..`6` | Cambiar pestaña (`Query`, `Schema`, `Files`, `Overview`, `Cloud`, `Analysis`) |
+| `Tab` / `Shift+Tab` | Rotar foco entre Motores, Cores y Panel Principal |
+| `Ctrl+B` | Mostrar / ocultar barra lateral |
+| `Ctrl+P` | Gestor / editor de conexiones Solr |
+| `Ctrl+R` | Historial y favoritos de consultas |
+| `Ctrl+L` | Cambiar idioma (`spa` / `eng` / `por`) |
+| `Ctrl+T` | Cambiar tema (`dark` / `catppuccin` / `light`) |
+| `?` | Abrir ayuda completa de atajos |
+| `q` / `Ctrl+C` | Salir |
