@@ -72,6 +72,31 @@ read_only = true
 
 También podés crear, editar y probar conexiones en vivo desde la TUI presionando **`Ctrl+P`** (o `a` / `e` en el panel de Motores).
 
+## Opciones de Línea de Comandos
+
+| Opción | Descripción | Ejemplo |
+| :--- | :--- | :--- |
+| `-p, --profile <PROFILE>` | Nombre del perfil en `config.toml` al iniciar | `lazysolr -p prod-eu` |
+| `-u, --url <URL>` | URL ad-hoc de Solr (soporta `user:pass`, puerto y ruta base) | `lazysolr -u https://admin:secret@solr.remoto:8983/solr` |
+| `-c, --core <CORE>` | Core o collection inicial a seleccionar al conectar | `lazysolr -p prod-eu -c biblio` |
+| `--config <PATH>` | Ruta a un archivo `config.toml` personalizado | `lazysolr --config ./equipo-solr.toml` |
+| `--read-only` | Fuerza modo solo-lectura (bloquea `Reload`, `Commit` y `Optimize`) | `lazysolr -u http://10.0.0.5:8983/solr --read-only` |
+| `--insecure` | Omite verificación de certificado TLS en URLs HTTPS ad-hoc | `lazysolr -u https://10.0.0.5:8983/solr --insecure` |
+| `--theme <THEME>` | Tema inicial (`dark`, `catppuccin`, `light`) | `lazysolr --theme catppuccin` |
+| `--lang <LANG>` | Idioma inicial (`spa`, `eng`, `por` — también acepta `es`, `en`, `pt`) | `lazysolr --lang spa` |
+| `-h, --help` | Muestra la ayuda de línea de comandos | `lazysolr --help` |
+| `-V, --version` | Muestra la versión del binario | `lazysolr -V` |
+
+## Rapidez de Conexión incluso con Solr Remotos
+
+`lazysolr` está diseñado para responder al instante incluso sobre VPNs o servidores Solr remotos con alta latencia:
+
+- **HTTP Keep-Alive y Connection Pooling**: utiliza `reqwest` + `rustls`, reutilizando las conexiones TCP/TLS entre consultas, inspección de schema y llamadas administrativas para evitar repetir handshakes en cada operación.
+- **Arquitectura 100% Asíncrona (sin bloqueos)**: toda la red corre en segundo plano sobre `tokio`; la TUI nunca se congela y consume ~0% de CPU en reposo.
+- **Cancelación Automática de Requests**: si cambiás de core o lanzás otra consulta mientras una anterior sigue pendiente, se cancela al instante (`CancellationToken`).
+- **Carga Perezosa Bajo Demanda**: solo consulta los endpoints de la pestaña activa (y carga Top Terms de Luke únicamente cuando presionás `t`).
+- **Exportación Paginada Segura**: exporta datasets completos de forma secuencial en lotes configurables (por defecto `500` docs) con pausa entre páginas (`50 ms`) y escritura directa a disco con consumo constante de memoria.
+
 ## Atajos de Teclado Principales
 
 | Atajo | Acción |

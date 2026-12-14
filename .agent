@@ -1,0 +1,105 @@
+# Blueprint de Arquitectura y Generación — `lazysolr` (Rust TUI)
+
+Este archivo documenta cómo se diseñó, estructuró y construyó **`lazysolr`** para reutilizar el mismo patrón en futuras herramientas TUI rápidas y reactivas en **Rust** con otras funcionalidades (clientes de bases de datos, colas de mensajes, APIs REST/GraphQL, observabilidad, etc.).
+
+---
+
+## 1. Principios de Diseño
+
+1. **Cero bloqueos en la UI**: El hilo principal solo dibuja la terminal y procesa eventos de teclado/redimensionado. Toda operación de red o disco pesado corre en tareas `tokio::spawn` que devuelven resultados por un canal `tokio::sync::mpsc`.
+2. **Renderizado dirigido por eventos (0% CPU en reposo)**: Solo se redibuja (`terminal.draw(...)`) cuando llega un evento de teclado, resize, respuesta HTTP o tick de animación mientras hay tareas activas (`app.is_busy()`).
+3. **Arquitectura TEA (The Elm Architecture)**:
+   - `App` mantiene todo el estado de la aplicación.
+   - `Action` (enum) representa resultados asíncronos de fondo.
+   - `handle_key` y `handle_action` mutan el estado de forma determinista y pura.
+   - `ui::render(frame, &app)` es una función pura de solo lectura sobre `&App`.
+4. **Cancelación automática (`CancellationToken`)**: Al cambiar de entidad activa (ej. core/instancia) o lanzar una nueva consulta/exportación, la petición anterior en curso se cancela de inmediato.
+5. **Seguridad operacional**: Perfiles multi-entorno (`PROD` / `STG` / `DEV`), soporte de secretos por variables de entorno o comandos (`password_env` / `password_cmd`), y modo `read_only` que bloquea acciones mutantes desde la lógica del cliente y la UI.
+
+---
+
+## 2. Stack Tecnológico Reutilizable (`Cargo.toml`)
+
+| Crate | Rol | Por qué se eligió |
+| :--- | :--- | :--- |
+| `ratatui` + `crossterm` | Renderizado TUI y eventos de terminal | Estándar de facto en Rust; incluye `TestBackend` para tests sin terminal real. |
+| `tokio` + `tokio-util` | Runtime async + `CancellationToken` | Concurrencia ligera y cancelación limpia de requests en vuelo. |
+| `reqwest` (`rustls-tls`, `json`) | Cliente HTTP con Keep-Alive y pooling | Reutiliza conexiones TCP/TLS sin depender de OpenSSL del sistema. |
+| `clap` (`derive`) | CLI flags | Arranque directo con `--url`, `-p/--profile`, `--lang`, `--theme`, `--read-only`. |
+| `serde`, `serde_json`, `toml` | Serialización y config | Parsing tipado para APIs y configuración legible en `~/.config/<app>/config.toml`. |
+| `directories` | Rutas XDG estándar | Ubicación portable de configuración e historial local. |
+| `arboard` | Portapapeles del sistema | Copiar documentos, queries o comandos `curl` generados. |
+| `wiremock` + `insta` | Tests de integración y UI | Simular servidores HTTP reales sin levantar servicios externos. |
+
+Perfil de compilación release (`Cargo.toml`):
+```toml
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3
+```
+
+---
+
+## 3. Estructura Modular (`src/`)
+
+```text
+src/
+├── main.rs                  # Terminal raw mode, panic hook seguro y event loop tokio::select!
+├── lib.rs                   # Re-exporta módulos para tests de integración en tests/
+├── cli.rs                   # Argumentos de línea de comandos (clap)
+├── action.rs                # Enum Action con todos los mensajes async -> App
+├── event.rs                 # Stream asíncrono de crossterm + tick condicional
+├── i18n.rs                  # Enum Lang + tablas estáticas (&'static Strings) multi-idioma
+├── app.rs                   # Estado raíz App, dispatch de tareas async, reducers y shortcuts
+├── config/
+│   ├── mod.rs               # Carga/guardado de config.toml (XDG) + CRUD de perfiles
+│   ├── profile.rs           # Perfil de conexión (url/host/port/auth/tls/read_only)
+│   └── history.rs           # Historial persistente + favoritos en JSON
+├── <dominio>/               # En lazysolr: src/solr/ (reemplazar por el motor/API destino)
+│   ├── mod.rs
+│   ├── client.rs            # Cliente HTTP async, auth, pooling, cancelación y streaming
+│   └── models.rs            # DTOs y tipos de dominio
+├── state/
+│   ├── mod.rs               # ActiveTab, FocusPane, ModalState, ProfileFormState
+│   └── *_state.rs           # Estado aislado por cada pestaña/vista
+└── ui/
+    ├── mod.rs               # Layout raíz (Header + Sidebar colapsable + Main + Footer + Modals)
+    ├── theme.rs             # Paletas (dark, catppuccin, light) y badges de entorno
+    ├── layout.rs            # Header, Sidebar, Footer y hints contextuales
+    ├── modals.rs            # Modales (Ayuda, Conexiones, Historial, Confirmación, Export)
+    ├── components/
+    │   ├── text_input.rs    # Input UTF-8 ligero con cursor y edición Emacs (Ctrl+A/E/U/W)
+    │   └── json_viewer.rs   # Resaltado de sintaxis JSON y XML/config
+    └── views/               # Una vista por pestaña (1..6)
+```
+
+---
+
+## 4. Cómo se Construyó Paso a Paso (Flujo de Trabajo)
+
+1. **Planificación (`/plan`)**: Se definió primero el layout ASCII de cada vista, el esquema de `config.toml` multi-motor y el reparto en fases incrementales.
+2. **Capa de Configuración y CLI**: Modelos de perfil (`url` o `scheme/host/port/base_path`), resolución de secretos (`password_env`, `password_cmd`), `AppConfig` y `Cli`.
+3. **Cliente Async del Dominio**: Implementación de `SolrClient` con `reqwest` + `rustls`, timeouts, manejo de errores legibles y `CancellationToken`.
+4. **Núcleo TUI y Navegación**:
+   - Panic hook en `main.rs` para restaurar la terminal (`disable_raw_mode` + `LeaveAlternateScreen`) ante cualquier fallo.
+   - Navegación estilo Vim (`j/k/h/l`, `/`, `Tab`, `1..6`, `?`, `Ctrl+B` sidebar, `Ctrl+P` conexiones, `Ctrl+T` tema, `Ctrl+L` idioma).
+5. **Vistas y Funcionalidades Avanzadas**:
+   - Exportación masiva por streaming paginado (`BufWriter` + lotes configurables + pausa entre requests para no saturar servidores remotos).
+   - Internacionalización sin asignaciones (`&'static Strings` en `i18n.rs`) con cambio en caliente (`Ctrl+L`).
+6. **Verificación Automatizada**:
+   - `tests/solr_client_tests.rs`: pruebas de endpoints, auth, guardas `read_only` y paginación contra `wiremock`.
+   - `tests/tui_render_tests.rs`: renderizado de todas las pestañas, idiomas y modales en `ratatui::backend::TestBackend` (80x24 y 120x36).
+7. **Documentación y Demo**:
+   - Captura real en `assets/demo.jpg`, READMEs sincronizados (`README.md`, `README.es.md`, `README.pt.md`) y `.gitignore` protegiendo credenciales/exports locales.
+   - Video promocional 1080p generado con **MarkdownPoint** (`mdpoint`) en `promo-video/` → `lazysolr_promo.mp4`.
+
+---
+
+## 5. Plantilla de Prompt para Generar una Nueva App TUI Similar
+
+Podés reutilizar esta estructura pidiéndole a un agente:
+
+> "Quiero crear una herramienta TUI en Rust siguiendo exactamente la arquitectura de `lazysolr` (TEA con `ratatui` + `crossterm` + `tokio` + `reqwest` + `clap`, `i18n` multi-idioma `eng/por/spa`, temas `dark/catppuccin/light`, configuración multi-perfil en `config.toml` con badges `PROD/STG/DEV` y `read_only`, modales de conexión/ayuda/exportación paginada, tests con `wiremock` + `TestBackend`, y `README` en los 3 idiomas).  
+> El dominio de la nueva herramienta será: **[DESCRIBIR AQUÍ EL MOTOR / API / SERVICIO Y SUS PESTAÑAS 1..N]**."

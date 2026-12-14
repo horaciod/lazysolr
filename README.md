@@ -72,6 +72,31 @@ read_only = true
 
 You can also create, edit, and live-test connections directly inside the TUI by pressing **`Ctrl+P`** (or `a` / `e` in the Engines pane).
 
+## Command-Line Options
+
+| Flag | Description | Example |
+| :--- | :--- | :--- |
+| `-p, --profile <PROFILE>` | Profile name from `config.toml` to connect on startup | `lazysolr -p prod-eu` |
+| `-u, --url <URL>` | Ad-hoc Solr URL (supports embedded `user:pass` and custom port/path) | `lazysolr -u https://admin:secret@solr.remote:8983/solr` |
+| `-c, --core <CORE>` | Default core or collection to select immediately on startup | `lazysolr -p prod-eu -c products` |
+| `--config <PATH>` | Path to a custom `config.toml` file | `lazysolr --config ./team-solr.toml` |
+| `--read-only` | Force read-only mode (blocks `Reload`, `Commit`, and `Optimize`) | `lazysolr -u http://10.0.0.5:8983/solr --read-only` |
+| `--insecure` | Skip TLS certificate verification for ad-hoc HTTPS URLs | `lazysolr -u https://10.0.0.5:8983/solr --insecure` |
+| `--theme <THEME>` | Initial UI theme (`dark`, `catppuccin`, `light`) | `lazysolr --theme catppuccin` |
+| `--lang <LANG>` | Initial UI language (`eng`, `por`, `spa` — also accepts `en`, `pt`, `es`) | `lazysolr --lang eng` |
+| `-h, --help` | Show CLI help | `lazysolr --help` |
+| `-V, --version` | Show binary version | `lazysolr -V` |
+
+## Fast Connection & Remote Solr Performance
+
+`lazysolr` is designed to feel instantaneous even over high-latency VPNs or remote Solr clusters:
+
+- **HTTP Keep-Alive & Connection Pooling**: Built on `reqwest` + `rustls`, reusing TLS/TCP connections across queries, schema inspections, and admin calls—eliminating repeated handshake latency.
+- **Zero-Blocking Async Architecture**: All network I/O runs on `tokio` background tasks; the terminal UI remains 100% responsive and consumes ~0% CPU when idle.
+- **Automatic Request Cancellation**: Switching cores or firing a new query immediately cancels any slow in-flight HTTP request (`CancellationToken`).
+- **Lazy On-Demand Loading**: Only fetches data for the active tab (and loads Luke Top Terms only when requested with `t`).
+- **Server-Friendly Paginated Export**: Exports full datasets sequentially in configurable batches (default `500` docs/request) with a configurable delay between pages (`50 ms` default) and constant-memory disk streaming.
+
 ## Keybindings
 
 | Shortcut | Action |
