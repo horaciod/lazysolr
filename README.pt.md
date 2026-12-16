@@ -25,6 +25,33 @@ cargo build --release
 ./target/release/lazysolr
 ```
 
+## Docker
+
+Construir a imagem:
+
+```bash
+docker build -t lazysolr:local .
+```
+
+Executar de forma interativa contra uma instância do Solr (montando sua configuração local, se necessário):
+
+```bash
+# URL ad-hoc
+docker run -it --rm lazysolr:local --url http://host.docker.internal:8983/solr
+
+# Usando seu ~/.config/lazysolr/config.toml local
+docker run -it --rm \
+  -v "${HOME}/.config/lazysolr:/home/lazysolr/.config/lazysolr" \
+  lazysolr:local
+```
+
+Você também pode usar o [docker-compose.yml](docker-compose.yml) incluído para subir um container Apache Solr de exemplo (`techproducts`) e abrir o `lazysolr`:
+
+```bash
+docker compose up -d solr
+docker compose run --rm lazysolr
+```
+
 ## Uso rápido
 
 ```bash
