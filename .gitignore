@@ -2,7 +2,6 @@
 /target/
 **/*.rs.bk
 *.pdb
-
 # Note: Cargo.lock is intentionally tracked for reproducible binary builds.
 
 # Local lazysolr config, history & exported query results (avoid leaking credentials/data)
@@ -13,7 +12,9 @@ lazysolr.toml
 *_results.csv
 .env
 .env.*
+/promo-video/
 
+*.mp4
 # Logs & temporary files
 *.log
 *.tmp
