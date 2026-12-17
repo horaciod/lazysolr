@@ -97,4 +97,46 @@ impl AppConfig {
     pub fn find_profile_index(&self, name: &str) -> Option<usize> {
         self.profiles.iter().position(|p| p.name == name)
     }
+
+    /// Resolves the active profile index from CLI flags (`--url`, `--profile`, `default_profile`)
+    /// and applies CLI overrides (`--read-only`, `--core`, `--insecure`).
+    /// When `strict_profile` is true, an unknown `--profile` name returns an error.
+    pub fn resolve_profile(&mut self, cli: &crate::cli::Cli, strict_profile: bool) -> Result<usize> {
+        let mut active_idx = 0;
+
+        if let Some(url) = &cli.url {
+            let adhoc = SolrProfile::from_adhoc_url(
+                url,
+                cli.core.clone(),
+                cli.read_only,
+                cli.insecure,
+            )?;
+            self.profiles.insert(0, adhoc);
+            active_idx = 0;
+        } else if let Some(p_name) = &cli.profile {
+            if let Some(idx) = self.find_profile_index(p_name) {
+                active_idx = idx;
+            } else if strict_profile {
+                anyhow::bail!("Profile '{}' not found in configuration", p_name);
+            }
+        } else if let Some(def) = &self.default_profile {
+            if let Some(idx) = self.find_profile_index(def) {
+                active_idx = idx;
+            }
+        }
+
+        if let Some(p) = self.profiles.get_mut(active_idx) {
+            if cli.read_only {
+                p.read_only = true;
+            }
+            if cli.insecure {
+                p.insecure_tls = true;
+            }
+            if let Some(core_override) = &cli.core {
+                p.default_core = Some(core_override.clone());
+            }
+        }
+
+        Ok(active_idx)
+    }
 }

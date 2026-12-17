@@ -19,6 +19,14 @@ use tokio::sync::mpsc;
 async fn main() -> Result<()> {
     let cli = Cli::parse();
 
+    if cli.backup.is_some() {
+        if let Err(err) = lazysolr::backup::run_cli_backup(&cli).await {
+            eprintln!("lazysolr backup error: {:#}", err);
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     // Restore terminal on panic so we never leave the shell in raw mode
     let original_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic_info| {

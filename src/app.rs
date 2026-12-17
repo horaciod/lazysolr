@@ -85,37 +85,7 @@ impl App {
             .unwrap_or(&config.lang);
         let lang = Lang::from_code(lang_code);
 
-        let mut active_profile_idx = 0;
-
-        if let Some(url) = &cli.url {
-            let adhoc = SolrProfile::from_adhoc_url(
-                url,
-                cli.core.clone(),
-                cli.read_only,
-                cli.insecure,
-            )?;
-            config.profiles.insert(0, adhoc);
-            active_profile_idx = 0;
-        } else if let Some(p_name) = &cli.profile {
-            if let Some(idx) = config.find_profile_index(p_name) {
-                active_profile_idx = idx;
-            }
-        } else if let Some(def) = &config.default_profile {
-            if let Some(idx) = config.find_profile_index(def) {
-                active_profile_idx = idx;
-            }
-        }
-
-        if cli.read_only {
-            if let Some(p) = config.profiles.get_mut(active_profile_idx) {
-                p.read_only = true;
-            }
-        }
-        if let Some(core_override) = &cli.core {
-            if let Some(p) = config.profiles.get_mut(active_profile_idx) {
-                p.default_core = Some(core_override.clone());
-            }
-        }
+        let active_profile_idx = config.resolve_profile(cli, false)?;
 
         Ok(Self {
             config,

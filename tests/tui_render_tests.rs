@@ -13,14 +13,12 @@ use tokio::sync::mpsc;
 fn make_test_app() -> App {
     let (tx, _rx) = mpsc::unbounded_channel::<Action>();
     let cli = Cli {
-        profile: None,
         url: Some("http://localhost:8983/solr".to_string()),
         core: Some("products".to_string()),
         config: Some(std::env::temp_dir().join("lazysolr_test_nonexistent.toml")),
-        read_only: false,
-        insecure: false,
         theme: Some("dark".to_string()),
         lang: Some("spa".to_string()),
+        ..Default::default()
     };
     App::new(&cli, tx).unwrap()
 }

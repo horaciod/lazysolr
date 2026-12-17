@@ -111,6 +111,14 @@ También podés crear, editar y probar conexiones en vivo desde la TUI presionan
 | `--insecure` | Omite verificación de certificado TLS en URLs HTTPS ad-hoc | `lazysolr -u https://10.0.0.5:8983/solr --insecure` |
 | `--theme <THEME>` | Tema inicial (`dark`, `catppuccin`, `light`) | `lazysolr --theme catppuccin` |
 | `--lang <LANG>` | Idioma inicial (`spa`, `eng`, `por` — también acepta `es`, `en`, `pt`) | `lazysolr --lang spa` |
+| `--backup <PATH>` | Ejecuta un backup paginado en modo headless al archivo destino y sale | `lazysolr -p prod-eu -c biblio --backup dump.json` |
+| `--batch-size <N>` | Documentos por página en backup CLI (`1..=5000`, por defecto `500`) | `lazysolr --backup dump.json --batch-size 1000` |
+| `--delay-ms <MS>` | Pausa en ms entre páginas en backup CLI (por defecto `50`) | `lazysolr --backup dump.json --delay-ms 100` |
+| `--format <FMT>` | Formato de salida (`json` o `csv`; se infiere de `.csv` si se omite) | `lazysolr --backup dump.csv --format csv` |
+| `--query <Q>` | Consulta Solr (`q`) para backup CLI (por defecto `*:*`) | `lazysolr --backup dump.json --query "inStock:true"` |
+| `--fq <FQ>` | Filter query (`fq`) para backup CLI (repetible) | `lazysolr --backup dump.json --fq "cat:books"` |
+| `--fl <FL>` | Lista de campos (`fl`) para backup CLI | `lazysolr --backup dump.csv --fl "id,title"` |
+| `--sort <SORT>` | Ordenamiento (`sort`) para backup CLI | `lazysolr --backup dump.json --sort "id asc"` |
 | `-h, --help` | Muestra la ayuda de línea de comandos | `lazysolr --help` |
 | `-V, --version` | Muestra la versión del binario | `lazysolr -V` |
 

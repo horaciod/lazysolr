@@ -1,5 +1,6 @@
 pub mod action;
 pub mod app;
+pub mod backup;
 pub mod cli;
 pub mod config;
 pub mod event;
